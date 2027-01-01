@@ -83,17 +83,29 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Unpack the permanent signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::Add the SIGNING_KEY secret first (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          printf '%s' "$SIGNING_KEY" | base64 -di > "$RUNNER_TEMP/nyxcast.p12"
+
       - name: Build APK
         working-directory: android
+        env:
+          NYXCAST_KEYSTORE: ${{ runner.temp }}/nyxcast.p12
         run: |
           gradle --no-daemon assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../NyxCast.apk
           ls -lh ../NyxCast.apk
 
-      - name: Show signing certificate
+      - name: Check it's signed with the permanent key
         run: |
           signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$signer" verify --print-certs NyxCast.apk | grep SHA-256
+          "$signer" verify --print-certs NyxCast.apk | tee /dev/stderr | grep -q dda6a3c0aae33b5ad21885d1d9b1398723e6759ed30c7a02af66c204edb799e8
 
       - name: Upload build artifact (raw .apk, not zipped)
         uses: actions/upload-artifact@v7

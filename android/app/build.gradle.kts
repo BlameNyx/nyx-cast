@@ -15,11 +15,21 @@ android {
         versionName = "0.7.0"
     }
 
+    // CI hands over the permanent key, so every build installs over the last one.
+    val keyFile = System.getenv("NYXCAST_KEYSTORE")
+    signingConfigs {
+        if (keyFile != null) create("permanent") {
+            storeFile = file(keyFile)
+            storePassword = "nyxcast" // the file itself is the secret
+            keyAlias = "nyxcast"
+            keyPassword = "nyxcast"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Sideloaded personal app: the debug key is fine and keeps updates installable over each other.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keyFile != null) "permanent" else "debug")
         }
     }
 
