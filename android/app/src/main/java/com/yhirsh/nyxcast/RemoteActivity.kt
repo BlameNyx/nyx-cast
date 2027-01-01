@@ -56,6 +56,7 @@ class RemoteActivity : Activity() {
     private var editing = false
     private var selected: String? = null
     private var builtHeight = 0
+    private var editScroll = 0
     private var powerOn = true
     private var polling = false
 
@@ -76,7 +77,11 @@ class RemoteActivity : Activity() {
             fitsSystemWindows = true
         }
 
-        gear = pill("⚙️", 20f) { setEditing(!editing) }.apply { contentDescription = "Customize" }
+        gear = pill("⚙️", 20f) { setEditing(!editing) }.apply {
+            contentDescription = "Customize"
+            setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE) // its width follows the text
+            textSize = 18f
+        }
         root.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@RemoteActivity).apply {
@@ -92,7 +97,7 @@ class RemoteActivity : Activity() {
             textSize = 14f
             setTextColor(Color.LTGRAY)
             setPadding(0, pad / 4, 0, pad / 2)
-            maxLines = 2
+            setLines(2) // fixed, so the buttons never move under a finger
         }
         root.addView(status)
 
@@ -171,7 +176,7 @@ class RemoteActivity : Activity() {
             val line = LinearLayout(this)
             ids.forEach { id ->
                 val b = pill(RemoteLayout.BUTTONS.getValue(id), layout.size.textSp, editing && id == selected) {
-                    if (editing) { selected = if (selected == id) null else id; buildRemote() } else press(id)
+                    if (editing) { selected = if (selected == id) null else id; editScroll = 0; buildRemote() } else press(id)
                 }
                 b.contentDescription = RemoteLayout.NAMES.getValue(id)
                 line.addView(b, LinearLayout.LayoutParams(0, h, 1f).apply { setMargins(gap, gap, gap, gap) })
@@ -233,6 +238,7 @@ class RemoteActivity : Activity() {
 
     private fun setEditing(on: Boolean) {
         editing = on
+        editScroll = 0
         selected = null
         gear.text = if (on) "✓ Done" else "⚙️"
         gear.contentDescription = if (on) "Done" else "Customize"
@@ -291,7 +297,11 @@ class RemoteActivity : Activity() {
         )
         title("Start over")
         line(pill("Reset everything", 16f, onClick = change { layout.reset(); selected = null }))
-        return ScrollView(this).apply { addView(box) }
+        return ScrollView(this).apply {
+            addView(box)
+            post { scrollTo(0, editScroll) }
+            setOnScrollChangeListener { _, _, y, _, _ -> editScroll = y }
+        }
     }
 
     // MARK: - Hardware volume keys drive the TV while this screen is open
