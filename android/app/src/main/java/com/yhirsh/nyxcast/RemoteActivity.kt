@@ -7,13 +7,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -22,12 +26,14 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
@@ -43,6 +49,13 @@ class RemoteActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pairPanel: LinearLayout
     private lateinit var remotePanel: LinearLayout
+    private lateinit var gear: Button
+    private lateinit var layout: RemoteLayout
+    private val dp by lazy { resources.displayMetrics.density }
+    private val pending = AtomicInteger(0) // calls not answered yet; held arrows wait for them
+    private var editing = false
+    private var selected: String? = null
+    private var builtHeight = 0
     private var powerOn = true
     private var polling = false
 
@@ -53,7 +66,7 @@ class RemoteActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val dp = resources.displayMetrics.density
+        layout = RemoteLayout(prefs)
         val pad = (20 * dp).toInt()
 
         val root = LinearLayout(this).apply {
@@ -63,11 +76,16 @@ class RemoteActivity : Activity() {
             fitsSystemWindows = true
         }
 
-        root.addView(TextView(this).apply {
-            text = "Apple TV Remote"
-            textSize = 26f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(170, 140, 255))
+        gear = pill("⚙️", 20f) { setEditing(!editing) }.apply { contentDescription = "Customize" }
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@RemoteActivity).apply {
+                text = "Apple TV Remote"
+                textSize = 26f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(170, 140, 255))
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(gear, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48)))
         })
         status = TextView(this).apply {
             text = "Connecting…"
@@ -91,26 +109,11 @@ class RemoteActivity : Activity() {
 
         // Remote panel
         remotePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        remotePanel.addView(TouchPad(this) { gesture -> onGesture(gesture) }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        remotePanel.addView(row(
-            button("◀︎ Back") { key("menu") },
-            button("📺 TV") { key("home") },
-            button("⏯") { key("play_pause") },
-        ))
-        remotePanel.addView(row(
-            button("⏪") { key("skip_backward") },
-            button("🔉") { volume(false) },
-            button("🔊") { volume(true) },
-            button("⏩") { key("skip_forward") },
-        ))
-        remotePanel.addView(row(
-            button("⌨️ Type") { openKeyboard() },
-            button("📱 Apps") { openApps() },
-            button("⏻") { togglePower() },
-        ))
+        // Button heights depend on the real space, so rebuild whenever that changes.
+        remotePanel.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            if (bottom - top != builtHeight) remotePanel.post { buildRemote() }
+        }
+        buildRemote()
         root.addView(remotePanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(root)
@@ -137,7 +140,158 @@ class RemoteActivity : Activity() {
         val paired = token != null
         pairPanel.visibility = if (paired) View.GONE else View.VISIBLE
         remotePanel.visibility = if (paired) View.VISIBLE else View.GONE
+        gear.visibility = if (paired) View.VISIBLE else View.GONE
         if (!paired) status.text = "Not paired yet"
+    }
+
+    // MARK: - The remote itself, built from the saved layout
+
+    private fun buildRemote() {
+        builtHeight = remotePanel.height
+        remotePanel.removeAllViews()
+        val rows = layout.rows()
+        val gap = px(4)
+
+        // Wanted height, unless that would squeeze the touchpad / arrows too much.
+        var h = px(layout.size.heightDp)
+        if (builtHeight > 0 && rows.isNotEmpty()) {
+            val room = (builtHeight - px(MIN_PAD_DP)) / rows.size - 2 * gap
+            h = minOf(h, maxOf(room, px(44)))
+        }
+
+        val top: View = when {
+            editing -> customizePanel()
+            layout.arrows -> arrowPad()
+            else -> TouchPad(this) { gesture -> onGesture(gesture) }
+        }
+        remotePanel.addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            .apply { bottomMargin = gap })
+
+        rows.forEach { ids ->
+            val line = LinearLayout(this)
+            ids.forEach { id ->
+                val b = pill(RemoteLayout.BUTTONS.getValue(id), layout.size.textSp, editing && id == selected) {
+                    if (editing) { selected = if (selected == id) null else id; buildRemote() } else press(id)
+                }
+                b.contentDescription = RemoteLayout.NAMES.getValue(id)
+                line.addView(b, LinearLayout.LayoutParams(0, h, 1f).apply { setMargins(gap, gap, gap, gap) })
+            }
+            remotePanel.addView(line)
+        }
+    }
+
+    private fun press(id: String) {
+        when (id) {
+            "back" -> key("menu")
+            "home" -> key("home")
+            "play" -> key("play_pause")
+            "rewind" -> key("skip_backward")
+            "forward" -> key("skip_forward")
+            "vol_down" -> volume(false)
+            "vol_up" -> volume(true)
+            "type" -> openKeyboard()
+            "apps" -> openApps()
+            "power" -> togglePower()
+        }
+    }
+
+    /** Big arrows + OK, for anyone who doesn't like swiping. Holding an arrow keeps moving. */
+    private fun arrowPad(): View {
+        fun cell(v: View?) = (v ?: View(this)) to
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                setMargins(px(4), px(4), px(4), px(4))
+            }
+        fun arrow(label: String, name: String) = pill(label, 34f) { key(name) }.apply {
+            contentDescription = name
+            val again = object : Runnable {
+                override fun run() {
+                    if (!isPressed || !isAttachedToWindow) return
+                    if (pending.get() == 0) key(name)
+                    main.postDelayed(this, 200)
+                }
+            }
+            setOnLongClickListener { again.run(); true }
+        }
+        val ok = pill("OK", 30f, true) { key("select") }.apply {
+            setOnLongClickListener { key("select", "hold"); true }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            listOf(
+                listOf(null, arrow("▲", "up"), null),
+                listOf(arrow("◀\uFE0E", "left"), ok, arrow("▶\uFE0E", "right")),
+                listOf(null, arrow("▼", "down"), null),
+            ).forEach { views ->
+                val line = LinearLayout(this@RemoteActivity)
+                views.forEach { v -> cell(v).let { (view, lp) -> line.addView(view, lp) } }
+                addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            }
+        }
+    }
+
+    // MARK: - Customize (⚙️): the real buttons below are the live preview
+
+    private fun setEditing(on: Boolean) {
+        editing = on
+        selected = null
+        gear.text = if (on) "✓ Done" else "⚙️"
+        gear.contentDescription = if (on) "Done" else "Customize"
+        buildRemote()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (editing) setEditing(false) else super.onBackPressed()
+    }
+
+    private fun customizePanel(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun title(t: String) = box.addView(TextView(this).apply {
+            text = t
+            textSize = 15f
+            setTextColor(Color.LTGRAY)
+            setPadding(px(6), px(8), px(6), px(2))
+        })
+        fun line(vararg views: View) = box.addView(LinearLayout(this).apply {
+            views.forEach {
+                addView(it, LinearLayout.LayoutParams(0, px(48), 1f).apply { setMargins(px(4), px(4), px(4), px(4)) })
+            }
+        })
+        fun change(edit: () -> Unit): () -> Unit = { edit(); layout.save(); buildRemote() }
+
+        val id = selected
+        if (id == null) {
+            title("👇 Tap a button below to move or hide it")
+        } else {
+            title("${RemoteLayout.NAMES.getValue(id)}: move it or hide it")
+            line(
+                pill("◀\uFE0E Move", 16f, onClick = change { layout.move(id, -1) }),
+                pill("Hide", 16f, onClick = change { layout.hidden.add(id); selected = null }),
+                pill("Move ▶\uFE0E", 16f, onClick = change { layout.move(id, 1) }),
+            )
+        }
+        if (layout.hidden.isNotEmpty()) {
+            title("Hidden: tap to bring back")
+            layout.order.filter { it in layout.hidden }.chunked(3).forEach { ids ->
+                line(*ids.map { h ->
+                    pill("+ " + RemoteLayout.BUTTONS.getValue(h), 16f, onClick = change { layout.hidden.remove(h) })
+                        .apply { contentDescription = "Show " + RemoteLayout.NAMES.getValue(h) }
+                }.toTypedArray())
+            }
+        }
+        title("Button size")
+        line(*RemoteLayout.Size.values().map { z ->
+            pill(z.label, 16f, layout.size == z, change { layout.size = z })
+        }.toTypedArray())
+        title("Moving around")
+        line(
+            pill("👆 Swipe", 16f, !layout.arrows, change { layout.arrows = false }),
+            pill("✥ Arrows", 16f, layout.arrows, change { layout.arrows = true }),
+        )
+        title("Start over")
+        line(pill("Reset everything", 16f, onClick = change { layout.reset(); selected = null }))
+        return ScrollView(this).apply { addView(box) }
     }
 
     // MARK: - Hardware volume keys drive the TV while this screen is open
@@ -286,6 +440,7 @@ class RemoteActivity : Activity() {
     ) {
         val tok = token
         if (auth && tok == null) { showPanels(); return }
+        if (!quiet) pending.incrementAndGet()
         io.execute {
             var code = -1
             var text = ""
@@ -307,6 +462,7 @@ class RemoteActivity : Activity() {
             } catch (e: Exception) {
                 text = e.message ?: "network error"
             }
+            if (!quiet) pending.decrementAndGet()
             main.post {
                 if (isFinishing || isDestroyed) return@post
                 when {
@@ -331,10 +487,31 @@ class RemoteActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun row(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
-        views.forEach { addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
+    /** Rounded button whose text shrinks to fit rather than getting cut off. */
+    private fun pill(label: String, sp: Float, highlight: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        maxLines = 1
+        setTextColor(Color.WHITE)
+        setAutoSizeTextTypeUniformWithConfiguration(10, sp.toInt(), 1, TypedValue.COMPLEX_UNIT_SP)
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        setPadding(px(8), px(4), px(8), px(4))
+        stateListAnimator = null
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
+            GradientDrawable().apply {
+                cornerRadius = 18 * dp
+                setColor(if (highlight) Color.rgb(106, 76, 214) else Color.rgb(44, 35, 88))
+            },
+            null,
+        )
+        setOnClickListener { onClick() }
+    }
+
+    private fun px(v: Int) = (v * dp).toInt()
+
+    private companion object {
+        const val MIN_PAD_DP = 220
     }
 }
 
