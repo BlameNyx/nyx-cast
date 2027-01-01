@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.yhirsh.nyxcast.Shots" tests="1" skipped="0" failures="0" errors="0" timestamp="2027-01-01T13:22:26" hostname="runnervmtxfie" time="10.61">
+  <properties/>
+  <testcase name="shots" classname="com.yhirsh.nyxcast.Shots" time="10.61"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

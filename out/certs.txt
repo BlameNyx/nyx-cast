@@ -1,0 +1,15 @@
+new
+V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+V2 Signer: certificate SHA-256 digest: 9ac704a11afdc960628cd6ed9449f5463977d0fecedc035658e1c6155d86541e
+V2 Signer: certificate SHA-1 digest: d92e230fa2fea49fd12c4c80ecfac5c74b6be763
+V2 Signer: certificate MD5 digest: 3290d1c003026ce2c8c329b5af37e790
+old 17306923303
+V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+V2 Signer: certificate SHA-256 digest: 668a527dd4ed8d36b2ab19869f40d5938dc6d29e87e31ab55506ce8b22fd1413
+V2 Signer: certificate SHA-1 digest: 926f54b46a42870c25541b893be0a4376ee0aff7
+V2 Signer: certificate MD5 digest: 74a3156683d87cee121699f2f0c19c3f
+old 17306308182
+V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+V2 Signer: certificate SHA-256 digest: 9491e745f7a5cc47e02d592f4ba5bd498f61803226a424913877ce776906bec3
+V2 Signer: certificate SHA-1 digest: c276c37eca8ec3adc5906761657790d3d520703a
+V2 Signer: certificate MD5 digest: a8b7e6021aae4a1f9ad759a4cb5b9346
