@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: write   # lets tag builds attach files to a Release
 
 jobs:
@@ -95,18 +94,6 @@ jobs:
         run: |
           signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           "$signer" verify --print-certs NyxCast.apk | grep SHA-256
-
-      # One-off check: does this build install over v0.6?
-      - name: Compare with v0.6
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          for id in 17306923303 17306308182; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "old-$id.apk"
-            echo "old $id"; "$signer" verify --print-certs "old-$id.apk" | grep SHA-256
-          done
 
       - name: Upload build artifact (raw .apk, not zipped)
         uses: actions/upload-artifact@v7

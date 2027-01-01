@@ -76,7 +76,7 @@ class RemoteLayout(private val prefs: SharedPreferences) {
             "forward" to "⏩",
             "type" to "⌨️ Type",
             "apps" to "📱 Apps",
-            "power" to "⏻",
+            "power" to "Power",
         )
         val NAMES = mapOf(
             "back" to "Back", "home" to "TV / Home", "vol_down" to "Volume down", "vol_up" to "Volume up",
