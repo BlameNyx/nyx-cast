@@ -1,176 +1,30 @@
 name: Build
-
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
-
 permissions:
   actions: read
-  contents: write   # lets tag builds attach files to a Release
-
+  contents: write
 jobs:
-  tvos:
-    name: Apple TV app (unsigned IPA)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Show Xcode + SDKs
-        run: |
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i tv || true
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        working-directory: tvos
-        run: xcodegen generate
-
-      - name: Build (no signing — Signulous signs it)
-        working-directory: tvos
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project NyxCast.xcodeproj \
-            -scheme NyxCast \
-            -configuration Release \
-            -sdk appletvos \
-            -destination 'generic/platform=tvOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build | tail -n 60
-
-      - name: Package IPA
-        run: |
-          mkdir -p Payload
-          cp -R tvos/build/Build/Products/Release-appletvos/NyxCast.app Payload/
-          zip -qry NyxCast.ipa Payload
-          ls -lh NyxCast.ipa
-
-      - name: Upload build artifact (raw .ipa, not zipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: NyxCast.ipa
-          archive: false
-
-      - name: Hand the IPA to the Pages job
-        uses: actions/upload-artifact@v4
-        with:
-          name: site-ipa
-          path: NyxCast.ipa
-
-      - name: Attach to Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: NyxCast.ipa
-
-  android:
-    name: Android sender (APK)
+  shots:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
+        with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-
-      - name: Build APK
-        working-directory: android
-        run: |
-          gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ../NyxCast.apk
-          ls -lh ../NyxCast.apk
-
-      - name: Show signing certificate
-        run: |
-          signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$signer" verify --print-certs NyxCast.apk | grep SHA-256
-
-      # One-off check: does this build install over v0.6?
-      - name: Compare with v0.6
-        continue-on-error: true
+        with: {gradle-version: '8.11.1'}
+      - name: Run
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p out
+          (cd android && gradle --no-daemon testDebugUnitTest assembleRelease) > out/log.txt 2>&1 || true
+          cp -r android/app/build/test-results out/ || true
           signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          { echo new; "$signer" verify --print-certs android/app/build/outputs/apk/release/app-release.apk
           for id in 17306923303 17306308182; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "old-$id.apk"
-            echo "old $id"; "$signer" verify --print-certs "old-$id.apk" | grep SHA-256
-          done
-
-      - name: Upload build artifact (raw .apk, not zipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: NyxCast.apk
-          archive: false
-
-      - name: Hand the APK to the Pages job
-        uses: actions/upload-artifact@v4
-        with:
-          name: site-apk
-          path: NyxCast.apk
-
-      - name: Attach to Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: NyxCast.apk
-
-  # Fixed links that never expire: https://rematchil.github.io/nyx-cast/NyxCast.ipa / .apk
-  # Needs Settings → Pages → Source: "GitHub Actions" once; until then this job just fails quietly.
-  pages:
-    name: Publish fixed download links
-    needs: [tvos, android]
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: site-*
-          merge-multiple: true
-          path: site
-
-      - name: Download page
-        run: |
-          built="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          short="${GITHUB_SHA::7}"
-          cat > site/index.html <<HTML
-          <!doctype html><html lang="en"><head><meta charset="utf-8">
-          <meta name="viewport" content="width=device-width,initial-scale=1"><title>Nyx Cast</title>
-          <style>
-          body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d081e;color:#eee;font:17px/1.5 system-ui,sans-serif}
-          main{padding:32px;max-width:420px;width:100%}
-          h1{font-size:40px;margin:0 0 4px;background:linear-gradient(90deg,#a98cff,#5fd3f3);-webkit-background-clip:text;color:transparent}
-          a{display:block;margin:14px 0;padding:16px 18px;border-radius:14px;background:#1d1640;color:#fff;text-decoration:none}
-          small{color:#8a84a8}
-          </style></head><body><main>
-          <h1>Nyx Cast</h1><small>Build ${short} · ${built}</small>
-          <a href="NyxCast.ipa">📺 Apple TV app (.ipa) — paste this link into Signulous</a>
-          <a href="NyxCast.apk">🤖 Android app (.apk) — open on the phone</a>
-          <small>YHirsh × Nyx</small>
-          </main></body></html>
-          HTML
-          ls -lh site
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - id: deploy
-        uses: actions/deploy-pages@v4
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "/tmp/$id.apk"
+            echo "old $id"; "$signer" verify --print-certs "/tmp/$id.apk"
+          done; } > out/certs.txt 2>&1 || true
+          git config user.name ci; git config user.email ci@localhost
+          git add -f out && git commit -qm shots && git push origin HEAD:tmp-remote-shots
